@@ -3,7 +3,9 @@ import dataclasses
 import cbor2
 import pytest
 
-from pylongfellow import mdoc
+from pylongfellow import Pylongfellow, mdoc
+
+from .conftest import ISRG_RUST_AVAILABLE, LF_RUST_AVAILABLE
 
 
 def _prove(longfellow, inputs):
@@ -68,3 +70,38 @@ def test_prove_rejects_attr_count_mismatch(google, mdoc_eu_av, resize):
     inputs = mdoc_eu_av
     with pytest.raises(ValueError, match="num_attributes"):
         _prove(google, dataclasses.replace(inputs, attrs=resize(inputs.attrs)))
+
+
+# The vendored mdoc holds issue_date 2024-03-15; each backend is asked to prove 2024-03-16.
+_MISMATCHED_ISSUE_DATE = b"\xd9\x03\xec\x6a" + b"2024-03-16"
+
+
+def test_prove_rejects_mismatched_value_on_google_cpp(vendored_vector):
+    v = vendored_vector
+    longfellow = Pylongfellow(backend="google-cpp")
+    longfellow.load_circuit(v.circuit, v.version, v.num_attributes)
+    attrs = [dataclasses.replace(v.attrs[0], cbor_value=_MISMATCHED_ISSUE_DATE)]
+    with pytest.raises(mdoc.ProverError):
+        longfellow.prove(v.mdoc_bytes, v.issuer_pk, v.transcript, attrs, v.timestamp)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not ISRG_RUST_AVAILABLE, reason="isrg-rust backend not built")
+def test_prove_rejects_mismatched_value_on_isrg_rust(vendored_vector):
+    v = vendored_vector
+    longfellow = Pylongfellow(backend="isrg-rust")
+    longfellow.load_circuit(v.circuit, v.version, v.num_attributes)
+    attrs = [dataclasses.replace(v.attrs[0], cbor_value=_MISMATCHED_ISSUE_DATE)]
+    with pytest.raises(ValueError, match="issue_date"):
+        longfellow.prove(v.mdoc_bytes, v.issuer_pk, v.transcript, attrs, v.timestamp)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not LF_RUST_AVAILABLE, reason="lf-rust backend not built")
+def test_prove_rejects_mismatched_value_on_lf_rust(vendored_vector):
+    v = vendored_vector
+    longfellow = Pylongfellow(backend="lf-rust")
+    longfellow.load_circuit(v.circuit, v.version, v.num_attributes)
+    attrs = [dataclasses.replace(v.attrs[0], cbor_value=_MISMATCHED_ISSUE_DATE)]
+    with pytest.raises(mdoc.ProverError):
+        longfellow.prove(v.mdoc_bytes, v.issuer_pk, v.transcript, attrs, v.timestamp)

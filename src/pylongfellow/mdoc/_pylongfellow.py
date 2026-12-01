@@ -104,8 +104,12 @@ class Pylongfellow:
             RuntimeError: No circuit is loaded.
             ValueError: `timestamp` is naive; `len(claims)` does not match the
                 loaded circuit's `num_attributes` (google-cpp); or `claims` do not
-                share one namespace (isrg-rust).
-            ProverError: The prover rejected the inputs.
+                share one namespace, or a claim's `cbor_value` differs from the
+                encoded elementValue the mdoc holds for it (isrg-rust). On isrg-rust
+                pylongfellow compares the bytes before the backend is called.
+            ProverError: The prover rejected the inputs; on google-cpp and lf-rust
+                this includes a claim whose `cbor_value` differs from the value the
+                mdoc holds.
         """
         state = self._loaded_circuit()
         if timestamp.tzinfo is None:
