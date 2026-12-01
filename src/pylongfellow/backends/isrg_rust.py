@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import UTC
 from typing import TYPE_CHECKING, Any, cast
 
+import cbor2
+
 from ..mdoc._errors import ProverError, VerifierError
 from . import BackendUnavailableError
 
@@ -62,6 +64,92 @@ def _single_namespace(claims: list[RequestedAttribute]) -> str:
     if len(namespaces) != 1:
         raise ValueError("all claims must share one namespace")
     return namespaces.pop()
+
+
+def _head(data: bytes, offset: int) -> tuple[int, int | None, int]:
+    """The major type, argument (None when indefinite), and end offset of a CBOR head."""
+    major, info = data[offset] >> 5, data[offset] & 0x1F
+    offset += 1
+    if info < 24:
+        return major, info, offset
+    if info < 28:
+        size = 1 << (info - 24)
+        if offset + size > len(data):
+            raise ValueError("truncated CBOR head")
+        return major, int.from_bytes(data[offset : offset + size], "big"), offset + size
+    if info == 31 and major in (2, 3, 4, 5):
+        return major, None, offset
+    raise ValueError("malformed CBOR head")
+
+
+def _item_end(data: bytes, offset: int) -> int:
+    """Return the offset past the CBOR data item that starts at `offset`."""
+    major, argument, offset = _head(data, offset)
+    if argument is None:
+        while data[offset] != 0xFF:
+            offset = _item_end(data, offset)
+        return offset + 1
+    if major in (2, 3):
+        if offset + argument > len(data):
+            raise ValueError("truncated CBOR string")
+        return offset + argument
+    if major in (4, 5):
+        for _ in range(argument * (major - 3)):
+            offset = _item_end(data, offset)
+        return offset
+    if major == 6:
+        return _item_end(data, offset)
+    return offset
+
+
+def _map_fields(encoded: bytes) -> dict[object, bytes]:
+    """Map each key of an encoded CBOR map to the encoded bytes of its value, as they appear."""
+    major, count, offset = _head(encoded, 0)
+    if major != 5:
+        raise ValueError("not a CBOR map")
+    fields: dict[object, bytes] = {}
+    pairs = 0
+    while encoded[offset] != 0xFF if count is None else pairs < count:
+        key_end = _item_end(encoded, offset)
+        value_end = _item_end(encoded, key_end)
+        fields[cbor2.loads(encoded[offset:key_end])] = encoded[key_end:value_end]
+        offset = value_end
+        pairs += 1
+    return fields
+
+
+def _element_values(mdoc: bytes, namespace: str) -> dict[object, bytes]:
+    """Map each identifier in the namespace to its elementValue bytes; {} for an unparsed mdoc."""
+    try:
+        items = cbor2.loads(mdoc)["documents"][0]["issuerSigned"]["nameSpaces"][namespace]
+        values: dict[object, bytes] = {}
+        # A later item with the same identifier replaces an earlier one, as in
+        # zk-cred-longfellow's attribute lookup.
+        for item in items:
+            fields = _map_fields(item.value)
+            values[cbor2.loads(fields["elementIdentifier"])] = fields["elementValue"]
+    except (
+        AttributeError,
+        LookupError,
+        RecursionError,
+        TypeError,
+        ValueError,
+        cbor2.CBORDecodeError,
+    ):
+        return {}
+    return values
+
+
+def _require_claimed_values(mdoc: bytes, namespace: str, claims: list[RequestedAttribute]) -> None:
+    """Ensure each claim's cbor_value equals the encoded elementValue the mdoc holds for it."""
+    values = _element_values(mdoc, namespace)
+    for claim in claims:
+        held = values.get(claim.id)
+        if held is not None and held != claim.cbor_value:
+            raise ValueError(
+                f"cbor_value of claim ({namespace!r}, {claim.id!r}) differs from the "
+                "elementValue the mdoc holds"
+            )
 
 
 @dataclass
@@ -138,19 +226,24 @@ class _IsrgRustBackend:
             mdoc: CBOR-encoded mdoc credential, passed through as the device response.
             issuer_public_key: The issuer's public key.
             transcript: Session transcript to bind the proof to.
-            claims: Claims to prove; all must share one namespace.
+            claims: Claims to prove; all must share one namespace. The crate takes no
+                value, so each `cbor_value` is compared here, byte for byte, with the
+                encoded elementValue the mdoc holds for the claim before the crate is
+                called.
             timestamp: Timezone-aware verification time.
 
         Returns:
             Proof bytes.
 
         Raises:
-            ValueError: `claims` do not share one namespace.
+            ValueError: `claims` do not share one namespace, or a claim's `cbor_value`
+                differs from the encoded elementValue the mdoc holds for it.
             BackendUnavailableError: the isrg-rust backend is not built.
             ProverError: the prover rejected the inputs.
         """
         loaded = cast("_LoadedCircuit", state)
         namespace = _single_namespace(claims)
+        _require_claimed_values(mdoc, namespace, claims)
         claim_ids = [claim.id for claim in claims]
         time = _fmt_timestamp(timestamp)
         zk, prover = _ensure_prover(loaded)

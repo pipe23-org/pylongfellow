@@ -10,6 +10,11 @@ from dataclasses import dataclass
 class RequestedAttribute:
     r"""A claim to prove or verify: attribute (namespace, id) holds cbor_value.
 
+    On prove, a `cbor_value` that differs from the value the mdoc holds raises
+    `ProverError` on google-cpp and lf-rust. On isrg-rust, pylongfellow compares
+    `cbor_value` byte for byte with the encoded elementValue in the mdoc before the
+    backend is called, and raises `ValueError` on a difference.
+
     Attributes:
         namespace: The mdoc namespace of the attribute.
         id: Attribute identifier within the namespace.

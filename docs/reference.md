@@ -58,6 +58,11 @@ The backends differ in the following behaviour.
   for an mdoc whose device namespaces are not the empty map, with code
   `MDOC_PROVER_DEVICE_SIGNATURE_FAILURE` on google-cpp and `GeneralFailure` on lf-rust.
   isrg-rust proves such an mdoc.
+- **Claimed value.** `prove` on google-cpp and lf-rust raises `ProverError` for a claim
+  whose `cbor_value` differs from the value the mdoc holds. isrg-rust's prover takes no
+  value. On isrg-rust, pylongfellow compares each `cbor_value` byte for byte with the encoded
+  elementValue in the mdoc before the backend is called, and raises `ValueError` on a
+  difference. A `cbor_value` that encodes the same value in different bytes raises.
 - **`doctype`.** google-cpp rejects a `doctype` of 256 bytes or longer.
 - **Error codes.** `ProverError.code` and `VerifierError.code` carry a code from the backend's
   own table on google-cpp and lf-rust and are None on isrg-rust.

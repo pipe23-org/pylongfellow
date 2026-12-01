@@ -27,6 +27,19 @@ def _isrg_rust_available() -> bool:
 ISRG_RUST_AVAILABLE = _isrg_rust_available()
 
 
+def _lf_rust_available() -> bool:
+    try:
+        return (
+            importlib.util.find_spec("pylongfellow.backends._lf_rust.longfellow_zk_uniffi")
+            is not None
+        )
+    except ModuleNotFoundError:
+        return False
+
+
+LF_RUST_AVAILABLE = _lf_rust_available()
+
+
 @dataclass(frozen=True)
 class VerifyInputs:
     circuit: bytes
