@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 - 2026-12-01
 
 - **BACKWARDS INCOMPATIBLE:** `Pylongfellow.verify` now takes `device_namespaces` as a
   required keyword argument typed `bytes`, where it was optional and defaulted to `None`. The
